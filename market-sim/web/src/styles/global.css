@@ -214,3 +214,8 @@ blockquote small { display:block; margin-top:6px; color:var(--muted) }
   .button-row a,.button-row button { white-space:normal }
   table { min-width:640px }
 }
+
+/* 品牌 logo 是 SVG 图片时：去掉字母版的底色和居中栅格，让图标自己说话 */
+img.brand-mark { background:none; display:block; object-fit:cover }
+/* 侧栏底部的引擎署名：彩排是产品，market-sim 是引擎代号 */
+.side-footer { margin-top:auto; padding:14px 8px 4px; font-size:12px; color:var(--muted) }
