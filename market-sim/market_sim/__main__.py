@@ -80,6 +80,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     feishu_parser.add_argument("--yes", action="store_true", help="确认要花真实 API 的钱")
 
+    compare_parser = subparsers.add_parser(
+        "compare", help="跑一次对照实验（A3：同一批买家看两版商品）"
+    )
+    compare_parser.add_argument("--tenant", required=True, help="租户 id")
+    compare_parser.add_argument("--product", required=True, help="商品 id")
+    compare_parser.add_argument("--platform", required=True, help="平台 id")
+    compare_parser.add_argument("--n", type=int, default=None, help="每臂模拟人数，默认用租户配置")
+    compare_parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        help="改动的字段，形如 price_usd=29.99；可重复多次",
+    )
+    compare_parser.add_argument("--fake-llm", action="store_true", help="使用离线假模型（不花钱）")
+    compare_parser.add_argument("--yes", action="store_true", help="确认要花真实 API 的钱")
+    compare_parser.add_argument("--question", default="", help="本次实验想回答的问题")
+    compare_parser.add_argument("--seed", type=int, default=None, help="随机种子；传入后结果可复现")
+
     purge_parser = subparsers.add_parser("purge", help="删除一个租户在数据库里的全部数据")
     purge_parser.add_argument("--tenant", required=True, help="租户 id，例如 demo_company")
     purge_parser.add_argument("--yes", action="store_true", help="确认真正删除；不加时只预览")
@@ -185,6 +204,73 @@ def _format_counts(counts: dict[str, int]) -> str:
     order = ["runs", "personas", "stage_results", "reports", "chat_messages"]
     parts = [f"{name}：{counts.get(name, 0)}" for name in order]
     return "、".join(parts) + f"、总数：{sum(counts.values())}"
+
+
+def run_compare_command(args) -> int:
+    """对照实验命令：解析 --set、防误花、跑实验、打印结论。"""
+
+    # --set price_usd=29.99 解析：值尽量转数字，转不了按字符串（delivery_promise 等是文本）
+    overrides: dict = {}
+    for item in args.overrides:
+        if "=" not in item:
+            print(f"--set 的格式应该是 字段=值，实际是：{item}")
+            return 1
+        key, _, raw = item.partition("=")
+        key = key.strip()
+        raw = raw.strip()
+        try:
+            value: object = int(raw)
+        except ValueError:
+            try:
+                value = float(raw)
+            except ValueError:
+                value = raw
+        overrides[key] = value
+    if not overrides:
+        print("对照实验至少要用 --set 改一个字段，例如 --set price_usd=29.99")
+        return 1
+
+    llm_mode = "fake" if args.fake_llm else "real"
+    if llm_mode == "real" and not args.yes:
+        print("真实模式会调用大模型并产生费用（对照实验是双臂，token 约为单次的 1.6 倍）。")
+        print(_cost_preview(args))
+        print("确认要花这笔钱，请重新运行并加上 --yes；只是想试用请加 --fake-llm（免费）。")
+        return 1
+
+    from market_sim.core.errors import EngineError
+    from market_sim.core.experiment import run_experiment
+
+    try:
+        experiment = run_experiment(
+            args.tenant,
+            args.product,
+            args.platform,
+            args.n,
+            overrides,
+            question=args.question,
+            seed=args.seed,
+            llm_mode=llm_mode,
+        )
+    except (ConfigError, DatabaseError, EngineError) as exc:
+        print(exc)
+        return 1
+
+    comparison = experiment.get("comparison") or {}
+    baseline = comparison.get("baseline") or {}
+    variant = comparison.get("variant") or {}
+    print(f"实验完成：{experiment['experiment_id']}")
+    print(
+        f"下单率：原版 {round((baseline.get('rate') or 0) * 100)}%"
+        f"（{baseline.get('purchased')}/{baseline.get('n')}）"
+        f" vs 改动版 {round((variant.get('rate') or 0) * 100)}%"
+        f"（{variant.get('purchased')}/{variant.get('n')}）"
+    )
+    print(f"结论：{comparison.get('verdict_text', '（无）')}")
+    if comparison.get("qualitative"):
+        print(f"定性对比（参考）：{comparison['qualitative']}")
+    print(f"基准臂报告：outputs/{args.tenant}/{experiment['baseline_run_id']}/report.md")
+    print(f"变体臂报告：outputs/{args.tenant}/{experiment['variant_run_id']}/report.md")
+    return 0
 
 
 def run_purge(tenant_id: str, confirmed: bool) -> int:
@@ -321,6 +407,8 @@ def main() -> int:
         return run_chat(args)
     if args.command == "feishu":
         return run_feishu(args)
+    if args.command == "compare":
+        return run_compare_command(args)
     if args.command == "purge":
         return run_purge(args.tenant, args.yes)
     if args.command == "cleanup-chat":

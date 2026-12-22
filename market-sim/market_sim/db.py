@@ -284,6 +284,28 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     return engine
 
 
+experiments = Table(
+    "experiments",
+    metadata,
+    Column("tenant_id", String(64), primary_key=True),
+    Column("experiment_id", String(64), primary_key=True),
+    Column("product_id", String(128), nullable=False),
+    Column("platform_id", String(64), nullable=False),
+    Column("question", Text, nullable=False),
+    Column("status", String(24), nullable=False),
+    Column("n_personas", Integer, nullable=False),
+    Column("overrides", JSON, nullable=False),
+    Column("baseline_run_id", String(64), nullable=False),
+    Column("variant_run_id", String(64), nullable=True),
+    Column("comparison", JSON, nullable=False),
+    Column("usage", JSON, nullable=False),
+    Column("error", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_experiments_tenant_created", "tenant_id", "created_at"),
+)
+
+
 def init_db(engine: Engine) -> None:
     try:
         metadata.create_all(engine)
@@ -731,3 +753,145 @@ def purge_tenant(engine: Engine, tenant_id: str) -> dict[str, int]:
         return counts
     except SQLAlchemyError:
         _fail("删除租户数据失败")
+
+
+VALID_EXPERIMENT_STATUS = {
+    "queued",
+    "running_baseline",
+    "running_variant",
+    "analyzing",
+    "completed",
+    "failed",
+}
+
+
+def create_experiment(
+    engine: Engine,
+    tenant_id: str,
+    experiment_id: str,
+    *,
+    product_id: str,
+    platform_id: str,
+    question: str,
+    n_personas: int,
+    overrides: dict,
+    baseline_run_id: str,
+) -> None:
+    """写入一条 queued 状态的实验记录（编排开始时调用）。"""
+
+    check_tenant_id(tenant_id)
+    _check_json(overrides, "实验 overrides")
+    now = utc_now()
+    require_aware_utc(now, "now")
+    with engine.begin() as conn:
+        conn.execute(
+            experiments.insert().values(
+                tenant_id=tenant_id,
+                experiment_id=experiment_id,
+                product_id=product_id,
+                platform_id=platform_id,
+                question=question,
+                status="queued",
+                n_personas=n_personas,
+                overrides=overrides,
+                baseline_run_id=baseline_run_id,
+                variant_run_id=None,
+                comparison={},
+                usage={},
+                error="",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+
+def update_experiment(
+    engine: Engine,
+    tenant_id: str,
+    experiment_id: str,
+    *,
+    status: str | None = None,
+    variant_run_id: str | None = None,
+    comparison: dict | None = None,
+    usage: dict | None = None,
+    error: str | None = None,
+) -> None:
+    """按字段更新实验；只更新给了的字段。状态机合法性由编排层保证。"""
+
+    check_tenant_id(tenant_id)
+    values: dict = {"updated_at": utc_now()}
+    if status is not None:
+        if status not in VALID_EXPERIMENT_STATUS:
+            raise DatabaseError(f"实验状态不合法：{status}")
+        values["status"] = status
+    if variant_run_id is not None:
+        values["variant_run_id"] = variant_run_id
+    if comparison is not None:
+        _check_json(comparison, "实验 comparison")
+        values["comparison"] = comparison
+    if usage is not None:
+        _check_json(usage, "实验 usage")
+        values["usage"] = usage
+    if error is not None:
+        values["error"] = error[:2000]
+    with engine.begin() as conn:
+        result = conn.execute(
+            experiments.update()
+            .where(
+                experiments.c.tenant_id == tenant_id,
+                experiments.c.experiment_id == experiment_id,
+            )
+            .values(**values)
+        )
+    if result.rowcount == 0:
+        raise DatabaseError(f"实验不存在：{experiment_id}")
+
+
+def get_experiment(engine: Engine, tenant_id: str, experiment_id: str) -> dict | None:
+    """按租户读实验；跨租户或不存在返回 None（不报错——是否存在不该泄露）。"""
+
+    check_tenant_id(tenant_id)
+    with engine.begin() as conn:
+        row = conn.execute(
+            experiments.select().where(
+                experiments.c.tenant_id == tenant_id,
+                experiments.c.experiment_id == experiment_id,
+            )
+        ).first()
+    if row is None:
+        return None
+    return dict(row._mapping)
+
+
+def fail_interrupted_experiments(engine: Engine) -> int:
+    """服务重启时把 running_* 状态的实验标成 failed。
+
+    和 fail_interrupted_runs 同一个理由：worker 随进程死了，
+    实验永远到不了终态——不标失败就会永远显示「进行中」（僵尸实验）。
+    返回标记了多少条。
+    """
+
+    with engine.begin() as connection:
+        result = connection.execute(
+            update(experiments)
+            .where(experiments.c.status.in_(["queued", "running_baseline", "running_variant"]))
+            .values(
+                status="failed",
+                error="服务在实验进行中重启了，实验中断；请重新发起",
+            )
+        )
+    return result.rowcount
+
+
+def list_experiments(engine: Engine, tenant_id: str, limit: int = 20) -> list[dict]:
+    """按租户列实验，新的在前。只读摘要字段，列表页用。"""
+
+    check_tenant_id(tenant_id)
+    with engine.begin() as conn:
+        rows = conn.execute(
+            experiments.select()
+            .where(experiments.c.tenant_id == tenant_id)
+            .order_by(experiments.c.created_at.desc())
+            .limit(limit)
+        ).all()
+    return [dict(row._mapping) for row in rows]

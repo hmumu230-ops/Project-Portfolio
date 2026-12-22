@@ -196,3 +196,69 @@ def validate_card(card: dict) -> list[str]:
     ):
         problems.append("缺报告链接按钮")
     return problems
+
+
+def build_compare_card(
+    comparison: dict, product_name: str, experiment_id: str, cost_cny: float | None
+) -> dict:
+    """对照实验完成卡片：两臂下单率对比 + 诚实结论。
+
+    诚信红线（验收 test_30）：inconclusive 时绝不能出现「更好/更差」字样——
+    噪声不能说成结论，这是这个工具的立身之本。
+    """
+
+    baseline = comparison.get("baseline") or {}
+    variant = comparison.get("variant") or {}
+    verdict = comparison.get("verdict", "inconclusive")
+    verdict_text = comparison.get("verdict_text") or ""
+
+    b_rate = round((baseline.get("rate") or 0) * 100)
+    v_rate = round((variant.get("rate") or 0) * 100)
+    overrides = comparison.get("overrides") or {}
+    changes = "、".join(f"{key} → {value}" for key, value in overrides.items()) or "（无改动）"
+
+    elements: list[dict] = [
+        {
+            "tag": "div",
+            "fields": [
+                {
+                    "is_short": True,
+                    "text": {"tag": "lark_md", "content": f"**原版下单率**\n{b_rate}%"},
+                },
+                {
+                    "is_short": True,
+                    "text": {"tag": "lark_md", "content": f"**改动版下单率**\n{v_rate}%"},
+                },
+            ],
+        },
+        {"tag": "div", "text": {"tag": "lark_md", "content": f"**改动：**{changes}"}},
+        {"tag": "div", "text": {"tag": "lark_md", "content": f"**结论：**{verdict_text}"}},
+    ]
+
+    qualitative = comparison.get("qualitative") or ""
+    if qualitative:
+        elements.append(
+            {
+                "tag": "div",
+                "text": {
+                    "tag": "lark_md",
+                    "content": f"**定性对比（参考）**\n{_truncate(qualitative, 150)}",
+                },
+            }
+        )
+
+    footer = DISCLAIMER
+    if cost_cny is not None:
+        footer += f" 花费 ¥{cost_cny:.2f}。"
+    elements.append({"tag": "hr"})
+    elements.append({"tag": "note", "elements": [{"tag": "plain_text", "content": footer}]})
+
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {"tag": "plain_text", "content": f"对照实验完成 · {product_name}"},
+            "subtitle": {"tag": "plain_text", "content": f"实验 {experiment_id}"},
+            "template": "green" if verdict == "variant_better" else "blue",
+        },
+        "elements": elements,
+    }

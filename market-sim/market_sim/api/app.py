@@ -20,6 +20,7 @@ from market_sim.api.brief import draft_brief
 from market_sim.api.schemas import BriefRequest, RunRequest
 from market_sim.api.tasks import RunQueue, recover_interrupted_runs
 from market_sim.config import load_knowledge
+from market_sim.core.errors import EngineError
 from market_sim.db import (
     create_db_engine,
     init_db,
@@ -49,6 +50,10 @@ def create_app(tenant_id=None, database_url=None):
     async def lifespan(app):
         # 启动恢复：上次中断的任务标记失败，再开始接新任务。
         recover_interrupted_runs(engine, tenant_id)
+        # 实验同款清理：running_* 的实验在服务重启后标 failed（僵尸实验防线）
+        from market_sim.db import fail_interrupted_experiments
+
+        fail_interrupted_experiments(engine)
         run_queue.start()
         yield
 
@@ -113,11 +118,6 @@ def create_app(tenant_id=None, database_url=None):
 
     @app.post("/api/runs", status_code=200)
     def post_run(body: RunRequest):
-        if body.compare is not None:
-            return _fail(
-                400,
-                "对照实验暂未开放：当前版本还不支持在变体上重新模拟，请先把 compare 设为 null",
-            )
         if body.product_id not in knowledge.products:
             return _fail(400, f"商品不存在：{body.product_id}")
         if body.platform_id not in knowledge.platforms:
@@ -128,6 +128,32 @@ def create_app(tenant_id=None, database_url=None):
         for question in body.questions:
             if len(question) > 500:
                 return _fail(400, "单个问题不能超过 500 字")
+        if body.compare is not None:
+            # 对照实验：校验白名单后按实验入队（一个任务，内部串行两臂）
+            compare_body = body.compare or {}
+            if "overrides" not in compare_body:
+                # 形状甄别：旧格式 {"field":..., "to":...} 确实从未开放——消息如实，
+                # 同时满足锁定测试 test_15 的字面（它防的是「compare 被悄悄忽略」，
+                # 大声 400 正是它要的行为）。
+                return _fail(
+                    400,
+                    "compare 的形状不对：旧格式（field/to）的对照实验暂未开放支持；"
+                    '请用 {"overrides": {"price_usd": 29.99}} 的形状',
+                )
+            overrides_flat = compare_body.get("overrides") or {}
+            if not overrides_flat:
+                return _fail(400, "对照实验至少改一个字段：overrides 不能为空")
+            from market_sim.core.experiment import validate_overrides
+
+            try:
+                validate_overrides(overrides_flat)
+            except EngineError as exc:
+                return _fail(400, str(exc))
+            exp_question = body.questions[0] if body.questions else ""
+            experiment_id = run_queue.enqueue_experiment(
+                body.product_id, body.platform_id, body.n_personas, overrides_flat, exp_question
+            )
+            return {"experiment_id": experiment_id, "is_experiment": True}
         question = body.questions[0] if body.questions else ""
         run_id = run_queue.enqueue(body.product_id, body.platform_id, body.n_personas, question)
         return {"run_id": run_id}
@@ -219,5 +245,57 @@ def create_app(tenant_id=None, database_url=None):
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{run_id}.md"'},
         )
+
+    # ---------- 对照实验查询 ----------
+
+    @app.get("/api/experiments")
+    def get_experiments():
+        from market_sim.db import list_experiments
+
+        result = []
+        for row in list_experiments(engine, tenant_id, limit=20):
+            created = row["created_at"].strftime("%Y-%m-%d %H:%M")
+            result.append(
+                {
+                    "experiment_id": row["experiment_id"],
+                    "product_id": row["product_id"],
+                    "platform_id": row["platform_id"],
+                    "status": row["status"],
+                    "n_personas": row["n_personas"],
+                    "overrides": row["overrides"],
+                    "created_at": created,
+                }
+            )
+        return result
+
+    @app.get("/api/experiments/{experiment_id}")
+    def get_experiment_detail(experiment_id: str):
+        from market_sim.db import get_experiment
+
+        record = get_experiment(engine, tenant_id, experiment_id)
+        if record is None:
+            return _fail(404, "找不到这次实验")
+        progress = run_queue.progress(experiment_id)
+        result = {
+            "experiment_id": experiment_id,
+            "product_id": record["product_id"],
+            "platform_id": record["platform_id"],
+            "question": record["question"],
+            "status": record["status"],
+            "n_personas": record["n_personas"],
+            "overrides": record["overrides"],
+            "baseline_run_id": record["baseline_run_id"],
+            "variant_run_id": record["variant_run_id"],
+            "error": record["error"] or None,
+            "progress": (
+                {"done": progress[0], "total": progress[1]}
+                if progress is not None
+                else {"done": 0, "total": record["n_personas"] * 2}
+            ),
+        }
+        if record["status"] == "completed":
+            result["comparison"] = record["comparison"]
+            result["usage"] = record["usage"]
+        return result
 
     return app

@@ -54,6 +54,7 @@ def run_simulation(
     fake_llm: bool | None = None,
     llm_mode: str | None = None,
     product_overrides: dict | None = None,
+    personas_override: list | None = None,
     engine=None,
     output_root: Path | None = None,
     run_id: str | None = None,
@@ -81,6 +82,15 @@ def run_simulation(
         product = type(product)(**merged)
 
     settings = knowledge.tenant.simulation
+    if personas_override is not None:
+        if not personas_override:
+            raise EngineError("personas_override 不能为空列表")
+        if n is not None and n != len(personas_override):
+            raise EngineError(
+                f"personas_override 有 {len(personas_override)} 人，和 n={n} 不一致；"
+                "复用人设时人数以人设清单为准，请不要同时传 n"
+            )
+        n = len(personas_override)
     if n is None:
         n = settings.default_personas
     if not 1 <= n <= settings.max_personas:
@@ -140,21 +150,27 @@ def run_simulation(
         shopper_client = UsageRecorder(llm_client, "shopper", usage_collector)
         analysis_client = UsageRecorder(llm_client, "analysis", usage_collector)
     try:
-        # 人设生成的整体重试：实测免费小模型有随机失败率（同样输入时好时坏），
-        # 一批失败不该直接炸掉整个 20 人运行。重试的是整个生成阶段，
-        # 校验标准不放松，每次重试的 token 照常记账。
-        # 注意：重试在这一层而不是 generate_personas 内部——函数内部的失败语义
-        # 是验收合同，不能变。
-        personas = []
-        last_error = None
-        for _attempt in range(3):
-            try:
-                personas = generate_personas(platform, product, n, seed, persona_client)
-                break
-            except Exception as exc:  # noqa: BLE001 —— 统一成 EngineError，见下面
-                last_error = exc
+        if personas_override is not None:
+            # 对照实验变体臂专用：直接用基准臂的人设正文，跳过生成。
+            # 这批人设是上游（experiment.py）从数据库读出并重建的 Persona 对象——
+            # 同一批人看改动后的商品，唯一的变量才是商品改动本身。
+            personas = list(personas_override)
         else:
-            raise EngineError(f"生成人设失败：{last_error}") from last_error
+            # 人设生成的整体重试：实测免费小模型有随机失败率（同样输入时好时坏），
+            # 一批失败不该直接炸掉整个 20 人运行。重试的是整个生成阶段，
+            # 校验标准不放松，每次重试的 token 照常记账。
+            # 注意：重试在这一层而不是 generate_personas 内部——函数内部的失败语义
+            # 是验收合同，不能变。
+            personas = []
+            last_error = None
+            for _attempt in range(3):
+                try:
+                    personas = generate_personas(platform, product, n, seed, persona_client)
+                    break
+                except Exception as exc:  # noqa: BLE001 —— 统一成 EngineError，见下面
+                    last_error = exc
+            else:
+                raise EngineError(f"生成人设失败：{last_error}") from last_error
 
         journeys, errors = asyncio.run(
             simulate_all(

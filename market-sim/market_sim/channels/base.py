@@ -61,9 +61,28 @@ class RunWatcher:
 
     def watch(self, run_id: str, chat_id: str) -> None:
         with self._lock:
-            self._watches.append({"run_id": run_id, "chat_id": chat_id, "started_at": time.time()})
+            self._watches.append(
+                {"run_id": run_id, "chat_id": chat_id, "started_at": time.time(), "kind": "run"}
+            )
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._loop, daemon=True)
+                self._thread.start()
+
+    def watch_experiment(self, experiment_id: str, chat_id: str) -> None:
+        """盯一个对照实验：状态词和 run 不同（running_baseline 等），
+        但 completed/failed 语义一致——复用同一套轮询骨架。"""
+
+        with self._lock:
+            self._watches.append(
+                {
+                    "run_id": experiment_id,
+                    "chat_id": chat_id,
+                    "started_at": time.time(),
+                    "kind": "experiment",
+                }
+            )
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, daemon=True, name="run-watcher")
                 self._thread.start()
 
     def _pop_finished(self) -> list[dict]:
@@ -103,6 +122,9 @@ class RunWatcher:
             time.sleep(self._poll_interval)
 
     def _check(self, watch: dict) -> None:
+        if watch.get("kind") == "experiment":
+            self._check_experiment(watch)
+            return
         run_id = watch["run_id"]
         try:
             status = self._api_get(f"/api/runs/{run_id}/status")
@@ -142,6 +164,49 @@ class RunWatcher:
         )
         self._on_card(watch["chat_id"], card, fallback)
 
+    def _check_experiment(self, watch: dict) -> None:
+        """盯实验：单端点拿全部（status + comparison），完成推对比卡片。"""
+
+        experiment_id = watch["run_id"]
+        try:
+            detail = self._api_get(f"/api/experiments/{experiment_id}")
+        except (urllib.error.URLError, OSError, json.JSONDecodeError):
+            return  # 网络抖动下轮再看
+        state = detail.get("status")
+        if state == "completed":
+            self._deliver_experiment(watch, detail)
+            watch["done"] = True
+        elif state == "failed":
+            error = detail.get("error") or "请查看服务日志或重试"
+            self._on_card(watch["chat_id"], {}, f"这次对照实验失败了：{error}")
+            watch["done"] = True
+        elif time.time() - watch["started_at"] > WATCH_TIMEOUT_SECONDS:
+            self._on_card(watch["chat_id"], {}, "对照实验超时了，请检查服务状态后重试。")
+            watch["done"] = True
+
+    def _deliver_experiment(self, watch: dict, detail: dict) -> None:
+        from market_sim.channels.feishu_card import build_compare_card
+
+        experiment_id = watch["run_id"]
+        comparison = detail.get("comparison") or {}
+        usage = detail.get("usage") or {}
+        cost = usage.get("cost_cny")
+        card = {}
+        try:
+            card = build_compare_card(
+                comparison, detail.get("product_id", "商品"), experiment_id, cost
+            )
+        except (ValueError, KeyError):
+            pass
+        baseline = comparison.get("baseline") or {}
+        variant = comparison.get("variant") or {}
+        fallback = (
+            f"对照实验完成：原版 {round((baseline.get('rate') or 0) * 100)}%"
+            f" vs 改动版 {round((variant.get('rate') or 0) * 100)}%。"
+            f"{comparison.get('verdict_text', '')}"
+        )
+        self._on_card(watch["chat_id"], card, fallback)
+
 
 class AgentBackend:
     """通道无关的智能体分发器：消息进 → 智能体 → 回复出 + 模拟 watcher。"""
@@ -168,7 +233,15 @@ class AgentBackend:
         def register_watch(run_id: str) -> None:
             self.watcher.watch(run_id, chat_id)
 
-        tools = build_tools(self.tenant_id, self.api_base, on_run_started=register_watch)
+        def register_experiment_watch(experiment_id: str) -> None:
+            self.watcher.watch_experiment(experiment_id, chat_id)
+
+        tools = build_tools(
+            self.tenant_id,
+            self.api_base,
+            on_run_started=register_watch,
+            on_experiment_started=register_experiment_watch,
+        )
         return run_agent_turn(
             self.tenant_id,
             chat_id,

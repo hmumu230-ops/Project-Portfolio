@@ -49,8 +49,20 @@ class RunQueue:
             updated_at=now,
         )
         save_run(self.engine, minimal)
-        self._queue.put((run_id, product_id, platform_id, n, question))
+        self._queue.put(("run", run_id, product_id, platform_id, n, question))
         return run_id
+
+    def enqueue_experiment(self, product_id, platform_id, n, overrides_flat, question):
+        """对照实验入队：先写 queued 实验记录（execute 前 GET 不会 404），
+        立即返回 experiment_id。"""
+
+        from market_sim.core.experiment import prepare_experiment
+
+        experiment_id, _baseline_run_id = prepare_experiment(
+            self.engine, self.tenant_id, product_id, platform_id, n, overrides_flat, question
+        )
+        self._queue.put(("experiment", experiment_id))
+        return experiment_id
 
     def progress(self, run_id):
         with self._lock:
@@ -62,7 +74,11 @@ class RunQueue:
 
     def _work_loop(self):
         while True:
-            run_id, product_id, platform_id, n, question = self._queue.get()
+            job = self._queue.get()
+            if job[0] == "experiment":
+                self._run_experiment_job(job[1])
+                continue
+            _tag, run_id, product_id, platform_id, n, question = job
             try:
                 run_simulation(
                     self.tenant_id,
@@ -87,6 +103,38 @@ class RunQueue:
                 except Exception:  # noqa: BLE001 —— 数据库都断了，只能记日志
                     print(f"无法写入失败状态：{run_id}")
 
+    def _run_experiment_job(self, experiment_id):
+        """执行一个实验任务：进度按两臂合计登记，失败兜底写 failed。"""
+
+        from market_sim.core.experiment import execute_experiment
+        from market_sim.db import get_experiment, update_experiment
+
+        def progress_adapter(done, total):
+            self._set_progress(experiment_id, done, total)
+
+        try:
+            execute_experiment(
+                self.engine,
+                self.tenant_id,
+                experiment_id,
+                llm_mode=os.environ.get("MARKET_SIM_LLM_MODE", "fake"),
+                progress_callback=progress_adapter,
+            )
+        except Exception as exc:  # noqa: BLE001 —— execute 自己处理的失败已入库
+            try:
+                record = get_experiment(self.engine, self.tenant_id, experiment_id)
+                if record and record["status"] != "failed":
+                    message = str(exc)[:200] if str(exc) else "未知错误"
+                    update_experiment(
+                        self.engine,
+                        self.tenant_id,
+                        experiment_id,
+                        status="failed",
+                        error=message,
+                    )
+            except Exception:  # noqa: BLE001 —— 数据库都断了只能记日志
+                print(f"无法写入实验失败状态：{experiment_id}")
+
 
 def recover_interrupted_runs(engine, tenant_id):
     """启动时把数据库里残留的 queued/running 标记成 failed。
@@ -98,3 +146,16 @@ def recover_interrupted_runs(engine, tenant_id):
     for row in list_runs(engine, tenant_id, limit=100):
         if row["status"] in ("queued", "running"):
             update_run_status(engine, tenant_id, row["run_id"], "failed", "服务重启，任务中断")
+
+    # 实验同款恢复：running_* / analyzing / queued 都是中断态
+    from market_sim.db import list_experiments, update_experiment
+
+    for row in list_experiments(engine, tenant_id, limit=100):
+        if row["status"] in ("queued", "running_baseline", "running_variant", "analyzing"):
+            update_experiment(
+                engine,
+                tenant_id,
+                row["experiment_id"],
+                status="failed",
+                error="服务重启，任务中断",
+            )

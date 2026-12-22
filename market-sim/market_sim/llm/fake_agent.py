@@ -40,12 +40,38 @@ class FakeAgentClient:
             latest = tool_results[-1].get("content", "")
             if '"refused": true' in latest or '"error"' in latest:
                 return self._text("抱歉，这次没能发起模拟。原因见上一条系统说明。")
+            if '"experiment_id"' in latest:
+                return self._text(
+                    "对照实验已经开始了：同一批买家会分别看原版和改动版，"
+                    "耗时约是单次模拟的两倍。跑完系统会自动把对比结果发给你。"
+                )
             if '"run_id"' in latest:
                 return self._text(
                     "已经开始模拟了：20 位买家，预计 10 分钟左右。"
                     "跑完系统会自动把报告发给你，不用等在这里。"
                 )
             if '"products"' in latest:
+                if any(word in last_user for word in ("对比", "涨价", "降价", "便宜", "贵")):
+                    # 对照实验：从用户话里提取目标价（没有就按 29.99 演示）
+                    price = self._extract_price(last_user) or 29.99
+                    return ChatResult(
+                        content="",
+                        model="fake-agent",
+                        usage=_ZERO,
+                        tool_calls=[
+                            ToolCall(
+                                id="fake-call-compare",
+                                name="start_compare_experiment",
+                                arguments={
+                                    "product_id": "pulppal-juicer",
+                                    "platform": "amazon_us",
+                                    "n_personas": self._extract_n(last_user),
+                                    "overrides": {"price_usd": price},
+                                },
+                                arguments_raw="",
+                            )
+                        ],
+                    )
                 # 查到商品后发起模拟
                 return ChatResult(
                     content="",
@@ -81,7 +107,10 @@ class FakeAgentClient:
                     )
                 ],
             )
-        if any(word in last_user for word in ("榨汁杯", "商品", "新品", "卖", "模拟", "看看")):
+        if any(
+            word in last_user
+            for word in ("榨汁杯", "商品", "新品", "卖", "模拟", "看看", "对比", "涨价", "降价")
+        ):
             return ChatResult(
                 content="",
                 model="fake-agent",
@@ -99,6 +128,14 @@ class FakeAgentClient:
             "我是市场模拟助手：你说想分析哪个商品、在哪个平台，"
             "我就替你发起一次上线前买家模拟。可以试试：「帮我看看榨汁杯在美国亚马逊卖不卖得动」"
         )
+
+    @staticmethod
+    def _extract_price(text: str) -> float | None:
+        match = re.search(r"(\d+(?:\.\d+)?)\s*(?:美元|刀|块|usd|USD)", text)
+        if match:
+            return float(match.group(1))
+        match = re.search(r"(?:降到|涨到|定价|改成)\s*(\d+(?:\.\d+)?)", text)
+        return float(match.group(1)) if match else None
 
     @staticmethod
     def _extract_n(text: str) -> int:

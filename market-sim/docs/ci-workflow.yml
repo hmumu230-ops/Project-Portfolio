@@ -99,6 +99,15 @@ jobs:
             fi
           fi
 
+          # A3 同理：test_experiments.py 第一次加入 main 时，允许新增验收文件并同时更新 CI。
+          # 这是经仓库主人预先批准的一次性例外；合并后新增、修改、删除都会失败。
+          a3_bootstrap=0
+          if ! git cat-file -e "$base:market-sim/tests/acceptance_a3/test_experiments.py" 2>/dev/null; then
+            if git diff --name-status "$base" HEAD -- market-sim/tests/acceptance_a3/test_experiments.py | grep -qE '^A[[:space:]]'; then
+              a3_bootstrap=1
+            fi
+          fi
+
           git diff --name-status "$base" HEAD -- \
             market-sim/docs/B2_TEST_STANDARD.md \
             market-sim/docs/B3A_TEST_STANDARD.md \
@@ -174,9 +183,20 @@ jobs:
             exit 1
           fi
 
+          git diff --name-status "$base" HEAD -- market-sim/tests/acceptance_a3 > /tmp/acceptance-a3.diff
+          if [ "$a3_bootstrap" -eq 1 ]; then
+            if grep -vE '^A[[:space:]]+market-sim/tests/acceptance_a3/' /tmp/acceptance-a3.diff | grep .; then
+              echo "::error::A3 验收目录首次建立时只允许新增文件，不能修改或删除已有文件。"
+              exit 1
+            fi
+          elif grep . /tmp/acceptance-a3.diff; then
+            echo "::error::A3 验收测试已经锁定，不能修改、删除或新增。"
+            exit 1
+          fi
+
           git diff --name-status "$base" HEAD -- .github/workflows/ci.yml market-sim/docs/ci-workflow.yml > /tmp/ci-files.diff
           if grep . /tmp/ci-files.diff; then
-            if [ "$b2_bootstrap" -eq 1 ] || [ "$b3a_bootstrap" -eq 1 ] || [ "$b3b_bootstrap" -eq 1 ] || [ "$a1_bootstrap" -eq 1 ] || [ "$a2_bootstrap" -eq 1 ]; then
+            if [ "$b2_bootstrap" -eq 1 ] || [ "$b3a_bootstrap" -eq 1 ] || [ "$b3b_bootstrap" -eq 1 ] || [ "$a1_bootstrap" -eq 1 ] || [ "$a2_bootstrap" -eq 1 ] || [ "$a3_bootstrap" -eq 1 ]; then
               echo "::warning::CI 配置随首次验收文件一起更新；这是经仓库主人批准的一次性例外，审核时必须人工核对。"
             else
               echo "::error::CI 配置是锁定文件，不能修改。觉得有错，请在 PR 描述里写明，由仓库主人修改。"
