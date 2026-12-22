@@ -1,51 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <!--
-    彩排 Rehearsal 的品牌图标。
-    设计故事：商品上线就像一场演出，正式登台前先在暗场里彩排一次。
-    一束舞台光打在商品上，右下角三个小点是观众席里的模拟买家。
-    光锥用三层透明度叠加加高斯模糊做出「发光」的体积感。
+    彩排 Rehearsal 品牌图标：彡。
+
+    设计故事：「彩」字里的三撇（彡）就是三道舞台光——
+    彩排的全部故事，三笔讲完。笔画从左上向右下扫，长度递增，
+    是光，也是练习时一遍比一遍更进一步的节奏。
+
+    设计纪律（调研自 Linear/Vercel 的简化原则）：
+    - 只有一个概念、一种 primitive（三根圆头线段）
+    - 不做阴影、不做发光特效——粗笔画 + 高对比自己在任何尺寸说话
+    - 白色徽章加发丝描边，让它在白页面上不会消失
   -->
-  <defs>
-    <!-- 不同程度的光晕：外光晕最虚，内芯较实 -->
-    <filter id="blur-outer" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="2.2"/>
-    </filter>
-    <filter id="blur-mid" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="1.1"/>
-    </filter>
-    <filter id="blur-pool" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="0.9"/>
-    </filter>
-  </defs>
-
-  <!-- 暗色舞台：彩排发生在正式开场之前 -->
-  <rect width="64" height="64" rx="14" fill="#16181D"/>
-
-  <!-- 光锥三层：外光晕、中光晕、亮芯，从灯口撒向商品 -->
-  <path d="M13 10.5 L17.5 13.5 L49 53.5 L17 53.5 Z" fill="#F5C04E" opacity="0.20" filter="url(#blur-outer)"/>
-  <path d="M13.8 11 L17 13 L44 53 L20.5 53 Z" fill="#F5C04E" opacity="0.30" filter="url(#blur-mid)"/>
-  <path d="M14.4 11.4 L16.4 12.6 L38.5 52.5 L26.5 52.5 Z" fill="#F5C04E" opacity="0.42" filter="url(#blur-mid)"/>
-
-  <!-- 光落在舞台地面的光池 -->
-  <ellipse cx="33" cy="52.5" rx="13" ry="2.8" fill="#F5C04E" opacity="0.6" filter="url(#blur-pool)"/>
-
-  <!-- 彩排的主角：一件商品（等距立方体，斜投影），不模糊、和光形成锐度对比 -->
-  <polygon points="25,36 29,32 44,32 40,36" fill="#FFFFFF"/>
-  <polygon points="40,36 44,32 44,47 40,51" fill="#D9D9D3"/>
-  <rect x="25" y="36" width="15" height="15" fill="#F6F6F3"/>
-  <!-- 打包胶带：让人一眼读出「这是一个待上市的包裹」 -->
-  <polygon points="31,36 33.2,36 37.2,32 35,32" fill="#EFEFEA"/>
-  <rect x="31" y="36" width="2.2" height="15" fill="#E2E2DC"/>
-
-  <!-- 左上角的舞台灯：灯体加光口亮点（光从这里出发） -->
-  <rect x="8" y="5" width="10" height="7" rx="2" fill="#3A4150" transform="rotate(16 13 8.5)"/>
-  <rect x="10.5" y="2.8" width="4" height="2.6" rx="1" fill="#3A4150"/>
-  <circle cx="15" cy="11.8" r="1.7" fill="#F5C04E"/>
-  <circle cx="15" cy="11.8" r="2.8" fill="#F5C04E" opacity="0.35" filter="url(#blur-pool)"/>
-
-  <!-- 观众席：三个模拟买家在台下看彩排（这个产品独有的细节） -->
-  <circle cx="49" cy="56.5" r="1.4" fill="#5B6070"/>
-  <circle cx="54.5" cy="56.5" r="1.4" fill="#5B6070"/>
-  <circle cx="60" cy="56.5" r="1.4" fill="#5B6070"/>
+  <rect width="64" height="64" rx="14" fill="#FFFFFF"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#E2E6EC"/>
+  <g stroke="#38BDF8" stroke-width="5.5" stroke-linecap="round" fill="none">
+    <path d="M20 7 L44 25"/>
+    <path d="M18 21 L46 42"/>
+    <path d="M16 35 L42 55"/>
+  </g>
 </svg>
