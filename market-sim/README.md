@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="web/public/rehearsal.svg" width="96" alt="彩排 logo">
+</p>
+<h1 align="center">彩排 Rehearsal</h1>
+<p align="center">上线前的最后一次彩排：20 位模拟买家提前演一遍你的商品，告诉你他们会买还是会走</p>
+
 # market-sim：跨境电商上线前用户决策模拟
 
 > 在商品上线之前，用 AI 低成本地模拟一批不同类型的海外买家，看他们会在哪一步离开、为什么离开、真正想要什么，然后输出给**产品**和**运营**看的结构化报告。

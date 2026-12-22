@@ -39,8 +39,8 @@ export default function Shell({ children }: { children: ReactNode }) {
     <div className="app-shell">
       <aside className="sidebar">
         <Link to="/runs/pulppal-3" className="brand">
-          <span className="brand-mark" aria-hidden="true">M</span>
-          <span><b>market-sim</b><small>{tenant ? `${tenant.display_name} · ${tenant.team_label}` : tenantFailed ? '租户信息加载失败' : '加载中…'}</small></span>
+          <img className="brand-mark" src="/rehearsal.svg" alt="彩排 logo" />
+          <span><b>彩排</b><small>{tenant ? `${tenant.display_name} · ${tenant.team_label}` : tenantFailed ? '租户信息加载失败' : '加载中…'}</small></span>
         </Link>
         <Link to="/new" className="primary side-action">发起模拟</Link>
         <div className="side-section">本次模拟</div>
@@ -54,6 +54,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           {runs.map((run) => <Link key={run.run_id} to={run.href} className="recent-item"><b>{run.title}</b><span>{run.subtitle}</span></Link>)}
           {runsFailed && <div className="hint recent-error">最近运行加载失败</div>}
         </div>
+        <div className="side-footer">market-sim</div>
       </aside>
       <main className="content">{children}</main>
     </div>

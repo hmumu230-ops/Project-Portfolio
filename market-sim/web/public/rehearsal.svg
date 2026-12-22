@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!--
+    彩排 Rehearsal 品牌图标：彡。
+
+    设计故事：「彩」字里的三撇（彡）就是三道舞台光——
+    彩排的全部故事，三笔讲完。笔画从左上向右下扫，长度递增，
+    是光，也是练习时一遍比一遍更进一步的节奏。
+
+    设计纪律（调研自 Linear/Vercel 的简化原则）：
+    - 只有一个概念、一种 primitive（三根圆头线段）
+    - 不做阴影、不做发光特效——粗笔画 + 高对比自己在任何尺寸说话
+    - 白色徽章加发丝描边，让它在白页面上不会消失
+  -->
+  <rect width="64" height="64" rx="14" fill="#FFFFFF"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#E2E6EC"/>
+  <g stroke="#38BDF8" stroke-width="5.5" stroke-linecap="round" fill="none">
+    <path d="M20 7 L44 25"/>
+    <path d="M18 21 L46 42"/>
+    <path d="M16 35 L42 55"/>
+  </g>
+</svg>
